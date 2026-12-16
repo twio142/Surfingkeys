@@ -1,6 +1,7 @@
 import { LOG } from '../common/utils.js';
 import { RUNTIME } from './common/runtime.js';
 import {
+    generateQuickGuid,
     getBrowserName,
     getDocumentOrigin,
     getExtensionOrigin,
@@ -8,6 +9,7 @@ import {
 
 function createUiHost(browser, onload, toTopContent) {
     var uiHost = document.createElement("div");
+    uiHost.hostId = generateQuickGuid();
     uiHost.style.display = "block";
     uiHost.style.opacity = 1;
     // #2487 Firefox still has the bug.
@@ -54,8 +56,26 @@ function createUiHost(browser, onload, toTopContent) {
         };
     }
 
+    // The page owns the DOM this ui host lives in, and may drop it -- a page that
+    // replaces documentElement takes the host with it, while front.js keeps calling
+    // it. The iframe is then detached, its contentWindow is null, and every forward
+    // to the frontend throws. Such a dead host retires instead and refuses the
+    // message (returns false), so front.js builds a fresh one and delivers it again.
+    function _isDead() {
+        return !uiHost.isConnected || !ifr.contentWindow;
+    }
+    function _retire() {
+        window.removeEventListener('message', _onWindowMessage, true);
+        uiHost.remove();
+        toTopContent({ action: 'frontendDestroyed', hostId: uiHost.hostId });
+    }
+
     // what a content script asks of the frontend
     function fromContent(_message, from) {
+        if (_isDead()) {
+            _retire();
+            return false;
+        }
         if (!_message || !_message.toFrontend) {
             return;
         }
@@ -72,10 +92,10 @@ function createUiHost(browser, onload, toTopContent) {
         }
     }
     uiHost.receiveFromTop = function(_message) {
-        fromContent(_message, topContent);
+        return fromContent(_message, topContent);
     };
     uiHost.receiveFromFrame = function(_message, frameId, documentId) {
-        fromContent(_message, frameContent(frameId, documentId));
+        return fromContent(_message, frameContent(frameId, documentId));
     };
 
     function _onWindowMessage(event) {
@@ -153,7 +173,16 @@ function createUiHost(browser, onload, toTopContent) {
         lastStateOfPointerEvents = response.pointerEvents;
     };
 
+    // Unconditional teardown, for when this host is being replaced rather than
+    // parked. Unlike tryDetach the frontend gets no say, as it is going away.
+    uiHost.retire = function() {
+        _retire();
+    };
     uiHost.tryDetach = function() {
+        if (_isDead()) {
+            _retire();
+            return;
+        }
         ifr.contentWindow.postMessage({surfingkeys_frontend_data: {
             action: 'destroyFrontend',
             ack: true,
@@ -162,14 +191,13 @@ function createUiHost(browser, onload, toTopContent) {
     };
     _actions['destroyFrontendAck'] = function(response) {
         if (response.data === true) {
-            toTopContent({ action: 'frontendDestroyed' });
-            window.removeEventListener('message', _onWindowMessage, true);
-            uiHost.remove();
+            _retire();
         } else {
             LOG("warn", "frontend in use");
         }
     };
     document.documentElement.appendChild(uiHost);
+    return uiHost;
 }
 
 export default createUiHost;

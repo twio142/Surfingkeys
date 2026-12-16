@@ -32,11 +32,11 @@ function createFront(insert, normal, hints, visual, browser) {
         }
     }
 
-    var frontendPromise;
+    var frontendPromise, currentUiHost;
 
     function newFrontEnd() {
         frontendPromise = new Promise(function (resolve, reject) {
-            createUiHost(browser, (res) => {
+            currentUiHost = createUiHost(browser, (res) => {
                 resolve(res);
                 applyUserSettings();
             }, receiveFromUiHost);
@@ -46,14 +46,24 @@ function createFront(insert, normal, hints, visual, browser) {
     // The top frame's relay, created on first use. Not for what does not need one:
     // hiding a keystroke nobody was shown, or anything before document.body exists,
     // which the frontend iframe cannot be attached without (#2132).
-    function withUiHost(message, cb) {
+    //
+    // A host the page tore down refuses the message (cb returns false) and retires,
+    // which clears frontendPromise; the message is then delivered once more, to a
+    // fresh host and with the same sender and id, so no keystroke or pending
+    // callback is lost. Once only, so a page that keeps tearing hosts down cannot
+    // turn this into a loop.
+    function withUiHost(message, cb, isRetry) {
         if (!frontendPromise) {
             if (message.action === "hideKeystroke" || document.body === null) {
                 return;
             }
             newFrontEnd();
         }
-        frontendPromise.then(cb);
+        frontendPromise.then((uiHost) => {
+            if (cb(uiHost) === false && !isRetry) {
+                withUiHost(message, cb, true);
+            }
+        });
     }
 
     var _callbacks = {};
@@ -866,7 +876,12 @@ function createFront(insert, normal, hints, visual, browser) {
             return;
         }
         if (_message.action === "frontendDestroyed") {
-            frontendPromise = undefined;
+            // Ignore a host that retired after we had already replaced it, otherwise
+            // it would drop the live one and leave two hosts on the page.
+            if (!currentUiHost || !_message.hostId || _message.hostId === currentUiHost.hostId) {
+                frontendPromise = undefined;
+                currentUiHost = undefined;
+            }
         } else if (_active) {
             if (_callbacks[_message.id]) {
                 var f = _callbacks[_message.id];
@@ -900,7 +915,7 @@ function createFront(insert, normal, hints, visual, browser) {
      * itself created. Anything else here would let page script run the actions above
      * -- executeUserCommand, dialogResponse -- as if Surfingkeys had asked.
      */
-    window.addEventListener('message', function (event) {
+    function _onContentMessage(event) {
         const data = event.data;
         if (!data) {
             return;
@@ -936,7 +951,8 @@ function createFront(insert, normal, hints, visual, browser) {
             return;
         }
         event.stopImmediatePropagation();
-    }, true);
+    }
+    window.addEventListener('message', _onContentMessage, true);
 
     var uiHostDetaching;
     self.attach = function() {
@@ -958,6 +974,25 @@ function createFront(insert, normal, hints, visual, browser) {
                 }, 3000);
             });
         }
+    };
+
+    // Called when this front instance is being thrown away and replaced, see the
+    // re-init in content.js. detach() is the wrong tool there: it only asks the
+    // frontend to go away 3 seconds later and the frontend may refuse, so the
+    // outgoing ui host stays live next to the incoming one, a second frontend
+    // that nothing will drive or clean up. Same for this instance's own message
+    // listener, which would keep driving the discarded module set. So retire
+    // what we own, synchronously and unconditionally.
+    self.destroy = function() {
+        if (uiHostDetaching) {
+            clearTimeout(uiHostDetaching);
+            uiHostDetaching = undefined;
+        }
+        window.removeEventListener('message', _onContentMessage, true);
+        const uiHost = currentUiHost;
+        frontendPromise = undefined;
+        currentUiHost = undefined;
+        uiHost && uiHost.retire();
     };
 
     return self;
