@@ -495,7 +495,7 @@ div.hint-scrollable {
                         regionalHints.attach(overlay);
                     }, 10);
                 } else {
-                    _onHintKey(elm);
+                    _onHintKey(elm, shiftKey, altKey);
                 }
             } else {
                 // dispatch (element, shiftKey, altKey); the node can't cross scopes, so it rides as
