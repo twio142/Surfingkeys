@@ -1023,11 +1023,11 @@ function createVisual(clipboard, hints) {
                 if (selection && selection.type === "Range") { // if selection exists, restore it
                     self.restore();
                 } else {
-                    hints.create(runtime.conf.textAnchorPat, function (element) {
+                    hints.create(runtime.conf.textAnchorPat, function (element, shiftKey) {
                         setTimeout(function () {
                             selection.setPosition(element[0], element[1]);
                             self.enter();
-                            if (ex === "z") {
+                            if (ex === "z" || shiftKey) {
                                 if (element[1] === 0) {
                                     selection.extend(element[0], element[0].textContent.length);
                                 } else {
