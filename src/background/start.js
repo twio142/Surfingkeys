@@ -605,23 +605,7 @@ function start(browser) {
                 break;
             case 'backOrClose':
                 getActiveTab(function(tab) {
-                    // Chrome's goBack fails with lastError when there is no previous entry,
-                    // which is the only way the background can learn that without the page.
-                    chrome.tabs.goBack(tab.id, function() {
-                        if (!chrome.runtime.lastError || tab.openerTabId === undefined) {
-                            return;
-                        }
-                        chrome.tabs.get(tab.openerTabId, function(opener) {
-                            if (chrome.runtime.lastError || !opener) {
-                                return;
-                            }
-                            // Activate the opener before closing, so Chrome does not
-                            // briefly switch to whichever tab it would pick on close.
-                            chrome.tabs.update(opener.id, { active: true });
-                            chrome.windows.update(opener.windowId, { focused: true });
-                            chrome.tabs.remove(tab.id);
-                        });
-                    });
+                    self.backOrClose({}, { tab: tab });
                 });
                 break;
             case 'proxyThis':
@@ -1287,6 +1271,27 @@ function start(browser) {
                 } else if ( conf.focusAfterClosed === "last" ) {
                     self.historyTab({backward: true});
                 }
+            });
+        });
+    };
+
+    self.backOrClose = function(message, sender, sendResponse) {
+        var tab = sender.tab;
+        // Chrome's goBack fails with lastError when there is no previous entry,
+        // which is the only way the background can learn that without the page.
+        chrome.tabs.goBack(tab.id, function() {
+            if (!chrome.runtime.lastError || tab.openerTabId === undefined) {
+                return;
+            }
+            chrome.tabs.get(tab.openerTabId, function(opener) {
+                if (chrome.runtime.lastError || !opener) {
+                    return;
+                }
+                // Activate the opener before closing, so Chrome does not
+                // briefly switch to whichever tab it would pick on close.
+                chrome.tabs.update(opener.id, { active: true });
+                chrome.windows.update(opener.windowId, { focused: true });
+                chrome.tabs.remove(tab.id);
             });
         });
     };
