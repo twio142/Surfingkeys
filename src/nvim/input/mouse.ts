@@ -88,6 +88,10 @@ const initMouse = ({ screen, nvim }: { screen: Screen; nvim: Nvim }): Mouse => {
     };
 
     const handleMousedown = (event: MouseEvent) => {
+        // preventDefault below also cancels the focus change a press would
+        // make, so a click must take focus itself: otherwise once anything else
+        // has had focus (an extension popup), keys never reach nvim again.
+        window.focus();
         event.preventDefault();
         event.stopPropagation();
         mouseButtonDown = true;

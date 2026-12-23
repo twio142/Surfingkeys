@@ -222,8 +222,18 @@ const initKeyboard = ({ nvim, screen }: { nvim: Nvim; screen: Screen }): Keyboar
         });
     };
 
+    // The input is focused only on a mode change, so focus coming back to the
+    // frame while already in insert mode must restore it too, or IME, paste and
+    // emoji input stay dead until the user leaves insert mode and re-enters.
+    const handleWindowFocus = () => {
+        if (insertMode) {
+            input.focus();
+        }
+    };
+
     const attach = () => {
         document.addEventListener('keydown', handleKeydown);
+        window.addEventListener('focus', handleWindowFocus);
 
         // @ts-expect-error input event type is incorrect
         input.addEventListener('input', handleInput);
@@ -239,6 +249,7 @@ const initKeyboard = ({ nvim, screen }: { nvim: Nvim; screen: Screen }): Keyboar
 
     const detach = () => {
         document.removeEventListener('keydown', handleKeydown);
+        window.removeEventListener('focus', handleWindowFocus);
 
         // @ts-expect-error input event type is incorrect
         input.removeEventListener('input', handleInput);
