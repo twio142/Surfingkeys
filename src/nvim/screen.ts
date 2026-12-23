@@ -867,10 +867,24 @@ const screen = ({
 
     const throttledResize = throttle(() => resize(), 1000 / TARGET_FPS);
 
+    let attachTimer: ReturnType<typeof setTimeout> | null = null;
+    let attached = false;
+
+    // Attach only once the container has a real size. The frontend frame is
+    // still 0px tall until the page applies the resize it was asked for, and
+    // the connection can open before that: attaching then sends nvim a 0 (or
+    // nil) height, nvim refuses the attach, and the editor stays an empty box
+    // that still takes keystrokes but never draws.
     const uiAttach = () => {
-        let [c, r] = screenCoords(screenContainer.clientWidth, screenContainer.clientHeight);
-        cols = c || cols;
-        rows = r || rows;
+        const [c, r] = screenCoords(screenContainer.clientWidth, screenContainer.clientHeight);
+        if (!c || !r) {
+            attachTimer = setTimeout(uiAttach, 100);
+            return;
+        }
+        attachTimer = null;
+        attached = true;
+        cols = c;
+        rows = r;
         nvim.uiAttach(cols, rows, { ext_linegrid: true });
         window.addEventListener(
             'resize',
@@ -880,6 +894,14 @@ const screen = ({
     };
 
     const uiDetach = () => {
+        if (attachTimer) {
+            clearTimeout(attachTimer);
+            attachTimer = null;
+        }
+        if (!attached) {
+            return;
+        }
+        attached = false;
         nvim.off('redraw', redraw);
         nvim.uiDetach();
         window.removeEventListener(
